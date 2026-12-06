@@ -11,6 +11,11 @@ function cursorHash(binding, room, sequence) {
   return digest(['tour-captions.playback.v1', binding, room, sequence]);
 }
 
+export function playbackHead(q, room, binding) {
+  const head = roomState(q, room);
+  return { after: head, token: cursorHash(binding, room.id, head) };
+}
+
 function verifyCursor(raw, binding, room, head) {
   shape(raw, ['after', 'token'], 'playback cursor');
   if (raw.after === null) {
@@ -62,7 +67,7 @@ function currentDelta(q, room, after, head) {
 export function playback(q, room, binding, raw) {
   const head = roomState(q, room);
   const after = verifyCursor(raw, binding, room.id, head);
-  const cursor = { after: head, token: cursorHash(binding, room.id, head) };
+  const cursor = playbackHead(q, room, binding);
   if (after === null || head - after > room.retention) {
     return { room: room.id, mode: 'replace', reason: after === null ? 'initial' : 'behind-window',
       cursor, captions: snapshot(q, room.id) };

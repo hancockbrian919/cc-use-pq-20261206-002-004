@@ -1,9 +1,10 @@
 import { parseArgs } from 'node:util';
 import { localDocument } from '../console/files.js';
 import { credentials, provision } from '../console/provision.js';
+import { deviceCredentials, provisionDevice } from '../console/device.js';
 import { submit } from '../console/client.js';
 import { frame, parsePosition } from '../console/frame.js';
-import { syncPlayer } from '../console/player.js';
+import { syncPlayer, syncDevicePlayer } from '../console/player.js';
 import { listen } from '../gateway/http.js';
 import { createService, service } from '../gateway/service.js';
 import { directory } from '../protocol/directory.js';
@@ -71,6 +72,23 @@ const commands = {
     const output = await syncPlayer(value.state, value.url, signer, room, value.operation);
     return position === null ? output : frame(output, room, position);
   } },
+  'device-key': { args: ['output'], optional: ['id'], run: value => provisionDevice(value.output, value.id) },
+  'pair-claim': { args: ['url', 'directory', 'room', 'operation', 'device-credentials', 'input'], run(value) {
+    const trust = directory(localDocument(value.directory));
+    const signer = deviceCredentials(localDocument(value['device-credentials'], { private: true, limit: 1024 }), trust);
+    const payload = localDocument(value.input, { limit: 24 * 1024 });
+    return submit(value.url, signer, value.room, 'pair-claim', value.operation, payload);
+  } },
+  'device-playback': { args: ['url', 'directory', 'room', 'operation', 'state', 'device-credentials', 'pairing'],
+    optional: ['at'], async run(value) {
+      const trust = directory(localDocument(value.directory));
+      const room = trust.rooms.get(value.room);
+      insist(room, 'room', 'Programme room does not exist');
+      const signer = deviceCredentials(localDocument(value['device-credentials'], { private: true, limit: 1024 }), trust);
+      const position = value.at === undefined ? null : parsePosition(value.at, room);
+      const output = await syncDevicePlayer(value.state, value.url, signer, room, value.pairing, value.operation);
+      return position === null ? output : frame(output, room, position);
+    } },
 };
 
 function help() {

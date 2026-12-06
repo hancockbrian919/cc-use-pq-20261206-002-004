@@ -3,6 +3,7 @@ import { directory, permit } from '../protocol/directory.js';
 import { authenticate } from '../protocol/request.js';
 import { insist, json, stable, when } from '../protocol/value.js';
 import { activePrincipal } from '../programme/access.js';
+import { resolveDeviceProof } from '../programme/pairing.js';
 import { append } from '../journal/audit.js';
 import { operationAt, verifiedReceipt } from '../journal/receipts.js';
 import { identity, initialize, open } from '../journal/store.js';
@@ -56,6 +57,17 @@ export function service(path, clock = Date.now) {
     request(raw, name) {
       const now = when(clock(), 'request time');
       const operation = action(name);
+      if (operation.device) {
+        const handle = operation.write ? db.write : db.read;
+        return handle(q => {
+          insist(now >= identity(q).clock, 'clock', 'Service clock is earlier than the last accepted change', 503);
+          const proof = resolveDeviceProof(q, raw, trust, name, now);
+          if (!operation.write) return { result: operation.run(q, trust, proof, now) };
+          const result = once(q, trust, proof, operation, now);
+          q.run('UPDATE identity SET clock=? WHERE singleton=1', now);
+          return result;
+        });
+      }
       const proof = authenticate(raw, trust, name, now);
       if (!operation.write) {
         return db.read(q => {

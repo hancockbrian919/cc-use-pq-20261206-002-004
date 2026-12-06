@@ -33,6 +33,10 @@ function body(raw) {
   };
 }
 
+export function parseDocument(raw) {
+  return body(raw);
+}
+
 function signingBytes(document) {
   return Buffer.from(stable([DOMAIN, document]));
 }
@@ -41,6 +45,11 @@ export function signRequest(raw, key) {
   insist(key?.type === 'private' && key.asymmetricKeyType === 'ed25519', 'key', 'An Ed25519 private key is required');
   const document = body(raw);
   return { document, signature: sign(null, signingBytes(document), key).toString('base64url') };
+}
+
+export function operationFingerprint(document) {
+  return digest(['tour-captions.operation.v1', document.directory, document.principal,
+    document.operation, document.room, document.action, document.payload]);
 }
 
 export function authenticate(raw, trust, action, now) {
@@ -58,7 +67,31 @@ export function authenticate(raw, trust, action, now) {
     'request-time', 'The request is outside its admissible time window', 401);
   const room = trust.rooms.get(document.room);
   insist(room, 'room', 'Unknown programme room', 404);
-  const fingerprint = digest(['tour-captions.operation.v1', document.directory, document.principal,
-    document.operation, document.room, document.action, document.payload]);
+  const fingerprint = operationFingerprint(document);
   return { document, fingerprint, identity, room };
+}
+
+// Device requests are signed by a temporary screen's own key, which is not a
+// directory principal. The pairing row already binds that key to one device,
+// one venue and one handling instance; the signed document must agree with
+// every binding before the signature is checked against the stored key.
+export function authenticateDevice(raw, trust, action, now, pairing) {
+  shape(raw, ['document', 'signature'], 'signed device request');
+  const document = body(raw.document);
+  insist(document.directory === trust.digest && document.action === action,
+    'binding', 'Request does not identify this service and action', 401);
+  insist(document.principal === pairing.device_id,
+    'pair-device-mismatch', 'Request is signed by a device other than the confirmed one', 403);
+  insist(document.room === pairing.room,
+    'pair-room-binding', 'Pairing is bound to another venue', 401);
+  const signature = decode(raw.signature, 64, 'signature');
+  insist(verify(null, signingBytes(document), pairing.publicKey, signature),
+    'pair-device-mismatch', 'Device signature does not match the confirmed device key', 403);
+  when(now, 'server time');
+  insist(document.issuedAt <= now + LEAD && now - document.issuedAt <= LIFETIME,
+    'request-time', 'The request is outside its admissible time window', 401);
+  const room = trust.rooms.get(document.room);
+  insist(room, 'room', 'Unknown programme room', 404);
+  const fingerprint = operationFingerprint(document);
+  return { document, fingerprint, room, pairing, kind: 'device' };
 }

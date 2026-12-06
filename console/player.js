@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { cmp, different, digest, hex, insist, integer, list, shape, slug, stable } from '../protocol/value.js';
+import { Rejection, cmp, different, digest, hex, insist, integer, list, shape, slug, stable } from '../protocol/value.js';
 import { localDocument } from './files.js';
 import { submit } from './client.js';
 
@@ -123,6 +123,98 @@ export async function syncPlayer(file, url, signer, room, operation) {
     const state = apply(former, current.result, room, signer.directory);
     save(file, state);
     return { room: room.id, cursor: state.cursor, mode: current.result.mode, captions: state.captions };
+  } finally {
+    unlinkSync(lock);
+  }
+}
+
+const DEVICE_STATE_KIND = 'tour-device-screen-v1';
+
+function previousDeviceSnapshot(file, room, directory, pairing) {
+  let raw;
+  try {
+    raw = localDocument(file, { private: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  shape(raw, ['kind', 'directory', 'room', 'pairing', 'closed', 'cursor', 'captions'], 'device player state');
+  insist(raw.kind === DEVICE_STATE_KIND, 'player-state', 'Device state file has an unknown format');
+  insist(raw.directory === directory && raw.room === room.id && raw.pairing === pairing,
+    'player-binding', 'Device state belongs to a different directory, room or pairing instance');
+  return {
+    closed: raw.closed === true,
+    cursor: cursor(raw.cursor, directory, room.id),
+    captions: ordered(list(raw.captions, 0, 512, 'saved device captions').map(item => caption(item, room))),
+  };
+}
+
+function applyDevice(previous, raw, room, directory, pairing) {
+  insist(raw?.room === room.id, 'player-room', 'Gateway returned a different room');
+  insist(raw.pairing && raw.pairing.id === pairing && raw.pairing.room === room.id,
+    'pairing-binding', 'Playback response is not bound to this pairing instance');
+  if (previous?.closed && raw.mode !== 'closed') {
+    throw new Rejection('player-closed', 'This screen snapshot was closed at the venue transition', 409);
+  }
+  if (raw.mode === 'closed') {
+    shape(raw, ['room', 'mode', 'reason', 'cursor', 'captions', 'pairing'], 'device closure');
+    insist(raw.reason === 'pairing-closed', 'player-mode', 'Unexpected device closure reason');
+    const head = cursor(raw.cursor, directory, room.id);
+    insist(!previous || head.after >= previous.cursor.after, 'player-regression', 'Closure cursor is older than local playback');
+    insist(Array.isArray(raw.captions) && raw.captions.length === 0, 'player-closure',
+      'Closure response must carry no captions');
+    return { kind: DEVICE_STATE_KIND, directory, room: room.id, pairing, closed: true, cursor: head, captions: [] };
+  }
+  if (raw.mode === 'replace') {
+    shape(raw, ['room', 'mode', 'reason', 'cursor', 'captions', 'pairing'], 'device replacement');
+    insist(raw.reason === (previous ? 'behind-window' : 'initial'), 'player-mode', 'Unexpected device replacement');
+    const head = cursor(raw.cursor, directory, room.id);
+    insist(!previous || head.after > previous.cursor.after, 'player-regression', 'Replacement is older than local playback');
+    return {
+      kind: DEVICE_STATE_KIND, directory, room: room.id, pairing, closed: false, cursor: head,
+      captions: ordered(list(raw.captions, 0, 512, 'playback captions').map(item => caption(item, room))),
+    };
+  }
+  insist(previous && raw.mode === 'apply', 'player-mode', 'Device playback changes require a local snapshot');
+  shape(raw, ['room', 'mode', 'cursor', 'changes', 'pairing'], 'device update');
+  const head = cursor(raw.cursor, directory, room.id);
+  insist(head.after >= previous.cursor.after, 'player-regression', 'Gateway position moved backwards');
+  const byCue = new Map(previous.captions.map(item => [item.cue, item]));
+  let sequence = previous.cursor.after;
+  const updates = different(list(raw.changes, 0, 128, 'playback changes'), item => item?.cue, 'updated cues');
+  for (const item of updates) {
+    shape(item, ['cue', 'sequence', 'caption'], 'playback change');
+    const cue = slug(item.cue, 'updated cue');
+    sequence = integer(item.sequence, sequence + 1, head.after, 'changed sequence');
+    if (item.caption === null) {
+      byCue.delete(cue);
+    } else {
+      const edited = caption(item.caption, room);
+      insist(edited.cue === cue, 'player-cue', 'Change points to another cue');
+      byCue.set(cue, edited);
+    }
+  }
+  insist(sequence === head.after, 'player-incomplete', 'Gateway omitted changes through the supplied position');
+  return {
+    kind: DEVICE_STATE_KIND, directory, room: room.id, pairing, closed: false, cursor: head,
+    captions: ordered([...byCue.values()]),
+  };
+}
+
+export async function syncDevicePlayer(file, url, signer, room, pairing, operation) {
+  insist(statSync(dirname(file)).isDirectory(), 'player-file', 'Player state needs an existing directory');
+  const lock = file + '.lock';
+  closeSync(openSync(lock, 'wx', 0o600));
+  try {
+    const former = previousDeviceSnapshot(file, room, signer.directory, pairing);
+    const current = await submit(url, signer, room.id, 'device-playback', operation,
+      { ...(former?.cursor ?? { after: null, token: null }), pairing });
+    const state = applyDevice(former, current.result, room, signer.directory, pairing);
+    save(file, state);
+    return {
+      room: room.id, pairing, cursor: state.cursor, mode: current.result.mode,
+      closed: state.closed, captions: state.captions,
+    };
   } finally {
     unlinkSync(lock);
   }

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { insist } from '../protocol/value.js';
 
 const APP = 0x54435031;
-const VERSION = 1;
+const VERSION = 2;
 const schema = `
 CREATE TABLE identity (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -66,6 +66,30 @@ CREATE TABLE blocked (
   reason TEXT NOT NULL,
   PRIMARY KEY(room,principal)
 ) STRICT;
+CREATE TABLE pairings (
+  id TEXT PRIMARY KEY,
+  room TEXT NOT NULL REFERENCES rooms(name),
+  device_id TEXT NOT NULL,
+  device_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','confirmed','active','closed')),
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  apply_operation TEXT NOT NULL,
+  apply_fingerprint TEXT NOT NULL,
+  confirmed_by TEXT,
+  confirmed_at INTEGER,
+  confirm_operation TEXT,
+  confirm_fingerprint TEXT,
+  claim_at INTEGER,
+  claim_count INTEGER NOT NULL DEFAULT 0,
+  closed_at INTEGER,
+  close_reason TEXT CHECK(close_reason IS NULL OR close_reason IN ('transition','end-of-show','administrative')),
+  close_operation TEXT,
+  successor TEXT,
+  predecessor TEXT
+) STRICT;
 CREATE TABLE operations (
   principal TEXT NOT NULL,
   operation TEXT NOT NULL,
@@ -91,6 +115,9 @@ CREATE TABLE audit (
 CREATE INDEX published_cues ON cues(room,published) WHERE published IS NOT NULL;
 CREATE INDEX programme_editions ON editions(room,start_ms,end_ms);
 CREATE INDEX operation_evidence ON audit(room,actor,event,reference);
+CREATE INDEX pairing_device_state ON pairings(device_id,status);
+CREATE INDEX pairing_room_state ON pairings(room,status);
+CREATE INDEX pairing_successor ON pairings(successor);
 `;
 
 function connect(path) {

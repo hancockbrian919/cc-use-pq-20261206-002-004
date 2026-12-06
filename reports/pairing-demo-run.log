@@ -1,0 +1,85 @@
+
+> tour-caption-gateway@1.0.0 pairing-demo
+> node bin/pairing-demo.js --report /workspace/reports/pairing-demo-report.json
+
+(node:2931) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+合成现场配对演练
+工作目录: /tmp/tour-pairing-demo-B8BQPS
+网关: http://127.0.0.1:46283  丢回复代理: http://127.0.0.1:33973
+
+✓ [device-keys] 临时屏与另一台终端分别生成自己的设备密钥
+    temp-screen-01 公钥 MCowBQYDK2VwAyEAMgilR3b_…
+    other-terminal-02 公钥 MCowBQYDK2VwAyEAWru6r-1g…
+    设备私钥文件权限 0600
+
+✓ [publish-content] 编审与审片在两个会场分别发布合成字幕
+    hall-old: old-welcome rev1 发布序号 1
+    hall-next: next-welcome rev1 发布序号 1
+
+✓ [pair-old-apply] ① 场务现场核验设备密钥，为旧会场开立有期限配对申请
+    pairingId=pair-c73f258a0b762cd984ac1f1e
+    status=pending 绑定设备=temp-screen-01 会场=hall-old 期限至=1796558637160
+
+✓ [confirm-reply-lost] ② 发出确认后回执在传输中丢失（代理丢弃响应）
+    CLI 以退出码 1 失败，传输错误码=ECONNRESET
+    网关侧确认事务已提交（响应在代理处被丢弃）
+
+✓ [confirm-retry] ③ 用同一办理操作与同一输入重试，拿回同一份批准（replay）
+    replay=true，返回的 pairingId 仍为 pair-c73f258a0b762cd984ac1f1e
+    资格绑定 temp-screen-01 @ hall-old，until=1796558637160
+
+✓ [claim-real-device] ④ 已确认的这台屏用自己的密钥领取资格
+    pair-c73f258a0b762cd984ac1f1e 状态 active，claimAt=1796555037285
+
+✓ [intruder-claim-rejected] ⑤ 另一台终端持自己的密钥尝试领取同一份批准，被设备绑定拒绝
+    pair-claim → pair-device-mismatch
+    device-playback → pair-device-mismatch
+    第二台终端拿不到资格，也没有落盘快照
+
+✓ [old-venue-read] ⑥ 播放器用旧配对继续同步旧会场，并在节目时点渲染字幕
+    --at 2500 渲染: 旧会场：临时屏配对成功后取到的合成字幕
+    下次变动 5000ms；本地快照 /tmp/tour-pairing-demo-B8BQPS/screen-hall-old.json（0600，1 条）
+
+✓ [next-apply-first] ⑦ 同一屏在新会场产生第一份待核申请
+    pair-500926ed29f7145c45d95dbb pending
+
+✓ [next-apply-chosen] ⑧ 现场复核后为同一屏开立第二份申请（本次采用的办理）
+    pair-dd0c39f8a9ef436e6c59fdba pending（与第一份是不同办理实例）
+
+✓ [confirm-chosen-next] ⑨ 只确认第二份申请；第一份保持待核
+    pair-dd0c39f8a9ef436e6c59fdba confirmed；pair-500926ed29f7145c45d95dbb 仍为 pending，未被兑现
+
+✓ [transition-not-ready-guard] ⑩ 试图把转场指向仍待核的第一份申请：被拒，旧场仍唯一接通
+    pair-transition → successor-not-ready
+    两会场记录中 effectiveStatus=active 的只有 pair-c73f258a0b762cd984ac1f1e，不会把两场都显示为已接通
+
+✓ [early-claim-guard] ⑪ 旧配对尚未收口时，设备提前领取新配对：被要求先转场
+    pair-claim → pairing-transition-required（一台屏同时只允许一个接通配对）
+
+✓ [actual-transition] ⑫ 执行实际转场：旧配对收口并链接到已就绪的新配对
+    pair-c73f258a0b762cd984ac1f1e → closed(reason=transition, successor=pair-dd0c39f8a9ef436e6c59fdba)
+    pair-dd0c39f8a9ef436e6c59fdba ← predecessor=pair-c73f258a0b762cd984ac1f1e，仍待设备领取
+
+✓ [old-closure-read] ⑬ 播放器对旧会场做末次同步：收到 closed，本地缓存收成空墓碑
+    末次同步 mode=closed，状态文件改写为 closed 墓碑且无字幕
+    旧字幕正文已不在 /tmp/tour-pairing-demo-B8BQPS/screen-hall-old.json 中；再次同步仍只得到 closed，旧场读取明确终止
+
+✓ [claim-next] ⑭ 设备在新会场领取本次兑现的申请
+    pair-dd0c39f8a9ef436e6c59fdba active，claimAt=1796555037797
+
+✓ [next-venue-sync] ⑮ 播放器同步下一场并检查这一屏的本地可播结果
+    --at 3000 本屏可播: 下一场：转场后凭本次配对取到的字幕
+    cue=next-welcome rev=1，下次变动 6000ms
+    本地快照 /tmp/tour-pairing-demo-B8BQPS/screen-hall-next.json（0600）绑定 pairing=pair-dd0c39f8a9ef436e6c59fdba
+
+✓ [staff-records] ⑯ 场务核对办理记录：哪次申请兑现、账本是否完整、回执可否找回
+    最终状态: P_A=closed（旧场已收口）, P_B1=pending（未兑现）, P_B2=active（当前接通）
+    账本校验通过: old events=12 pairings=1; next events=12 pairings=2
+    receipt 找回 pair-old-confirm-1 → credential.pairing=pair-c73f258a0b762cd984ac1f1e
+
+============================================================
+合成演练完成：18/18 个步骤通过，结论 PASS
+报告: /workspace/reports/pairing-demo-report.json
+工作目录（含设备密钥、状态文件、数据库）: /tmp/tour-pairing-demo-B8BQPS
+============================================================

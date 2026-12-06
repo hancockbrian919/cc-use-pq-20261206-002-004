@@ -3,6 +3,10 @@ import { lookupReceipt } from '../journal/receipts.js';
 import { reconcile } from '../journal/reconcile.js';
 import { blockPrincipal } from '../programme/access.js';
 import { createEdition, readEdition } from '../programme/edition.js';
+import {
+  applyPairing, claimPairing, closePairing, confirmPairing, devicePlayback,
+  listPairings, transitionPairing,
+} from '../programme/pairing.js';
 import { playback } from '../programme/playback.js';
 import { decide, reviewView, withdraw } from '../programme/publication.js';
 import { deliveryStatus } from '../programme/monitor.js';
@@ -47,6 +51,13 @@ const routes = {
   block: { role: 'operator', write: true, run: (q, trust, { room, document }, now) =>
     blockPrincipal(q, trust, room.id, document.principal, document.payload, now) },
   playback: { role: 'player', run: (q, trust, { room, document }) => playback(q, room, trust.digest, document.payload) },
+  'pair-apply': { role: 'operator', write: true, run: (q, trust, proof, now) => applyPairing(q, trust, proof.room, proof, now) },
+  'pair-confirm': { role: 'operator', write: true, run: (q, trust, proof, now) => confirmPairing(q, trust, proof.room, proof, now) },
+  'pair-claim': { device: true, write: true, run: (q, trust, proof, now) => claimPairing(q, trust, proof, now) },
+  'pair-close': { role: 'operator', write: true, run: (q, trust, proof, now) => closePairing(q, trust, proof.room, proof, now) },
+  'pair-transition': { role: 'operator', write: true, run: (q, trust, proof, now) => transitionPairing(q, trust, proof.room, proof, now) },
+  'pair-list': { role: 'operator', run: (q, trust, proof, now) => listPairings(q, proof.room, proof.document.payload, now) },
+  'device-playback': { device: true, run: (q, trust, proof, now) => devicePlayback(q, trust, proof, now) },
   receipt: { run: (q, trust, proof, now) => lookupReceipt(q, proof, now, name => action(name).role) },
   audit: { role: 'operator', run: audit },
   delivery: { role: 'operator', run: (q, trust, { room, document }) => deliveryStatus(q, room, document.payload) },
